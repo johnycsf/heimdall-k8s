@@ -13,6 +13,11 @@ NS=heimdall
 KEEP_FILE=".backup-keep-count"
 DEFAULT_KEEP=3
 BACKUP_ROOT="${ROOT}/backups"
+STACK_ID="heimdall-k8s"
+# backup.sh nests snapshots under <dest>/<stack-id>/ (deps.sh
+# resolve_stack_backup_dest), so snapshots + latest live one level below
+# BACKUP_ROOT. All snapshot lookups must use BACKUP_STACK_ROOT.
+BACKUP_STACK_ROOT="${BACKUP_ROOT}/${STACK_ID}"
 
 need() { command -v "$1" >/dev/null || { echo "Missing: $1" >&2; exit 1; }; }
 
@@ -30,8 +35,8 @@ EOF
 
 prune_old_backups() {
   local keep="$1"
-  mkdir -p "${BACKUP_ROOT}/snapshots"
-  mapfile -t dirs < <(ls -1dt "${BACKUP_ROOT}"/snapshots/* 2>/dev/null || true)
+  mkdir -p "${BACKUP_STACK_ROOT}/snapshots"
+  mapfile -t dirs < <(ls -1dt "${BACKUP_STACK_ROOT}"/snapshots/* 2>/dev/null || true)
   # Also prune any leftover legacy update-* tarball folders from older scripts
   mapfile -t legacy < <(ls -1dt "${BACKUP_ROOT}"/update-* 2>/dev/null || true)
   local total="${#dirs[@]}"
@@ -50,11 +55,11 @@ prune_old_backups() {
     echo "  Restore those manually via their RESTORE.txt, or delete them to free space."
   fi
   # Refresh latest symlink if needed
-  if [[ -d "${BACKUP_ROOT}/snapshots" ]]; then
+  if [[ -d "${BACKUP_STACK_ROOT}/snapshots" ]]; then
     local newest
-    newest="$(ls -1dt "${BACKUP_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
+    newest="$(ls -1dt "${BACKUP_STACK_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
     if [[ -n "$newest" ]]; then
-      ln -sfn "snapshots/$(basename "$newest")" "${BACKUP_ROOT}/latest"
+      ln -sfn "snapshots/$(basename "$newest")" "${BACKUP_STACK_ROOT}/latest"
     fi
   fi
 }
@@ -81,17 +86,18 @@ ask_backup_retention() {
     n|N|no|NO)
       rm -rf "${dir}"
       # fix latest pointer
-      if [[ -L "${BACKUP_ROOT}/latest" ]]; then
+      if [[ -L "${BACKUP_STACK_ROOT}/latest" ]]; then
         local cur
-        cur="$(readlink -f "${BACKUP_ROOT}/latest" 2>/dev/null || true)"
+        cur="$(readlink -f "${BACKUP_STACK_ROOT}/latest" 2>/dev/null || true)"
         if [[ "$cur" == "$dir" ]]; then
-          rm -f "${BACKUP_ROOT}/latest"
+          rm -f "${BACKUP_STACK_ROOT}/latest"
           local newest
-          newest="$(ls -1dt "${BACKUP_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
-          [[ -n "$newest" ]] && ln -sfn "snapshots/$(basename "$newest")" "${BACKUP_ROOT}/latest"
+          newest="$(ls -1dt "${BACKUP_STACK_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
+          [[ -n "$newest" ]] && ln -sfn "snapshots/$(basename "$newest")" "${BACKUP_STACK_ROOT}/latest"
         fi
       fi
-      rmdir "${BACKUP_ROOT}/snapshots" 2>/dev/null || true
+      rmdir "${BACKUP_STACK_ROOT}/snapshots" 2>/dev/null || true
+      rmdir "${BACKUP_STACK_ROOT}" 2>/dev/null || true
       rmdir "${BACKUP_ROOT}" 2>/dev/null || true
       echo "Backup deleted."
       ;;
@@ -123,10 +129,10 @@ create_backup() {
   [[ -z "${keep}" ]] && keep="${DEFAULT_KEEP}"
   echo "==> Pre-update snapshot via ./manage.sh backup --dest ${BACKUP_ROOT} ..."
   "${ROOT}/scripts/backup.sh" --dest "${BACKUP_ROOT}" --keep "${keep}"
-  if [[ -L "${BACKUP_ROOT}/latest" ]]; then
-    BACKUP_DIR="$(readlink -f "${BACKUP_ROOT}/latest")"
+  if [[ -L "${BACKUP_STACK_ROOT}/latest" ]]; then
+    BACKUP_DIR="$(readlink -f "${BACKUP_STACK_ROOT}/latest")"
   else
-    BACKUP_DIR="$(ls -1dt "${BACKUP_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
+    BACKUP_DIR="$(ls -1dt "${BACKUP_STACK_ROOT}"/snapshots/* 2>/dev/null | head -1 || true)"
   fi
   if [[ -z "${BACKUP_DIR}" || ! -d "${BACKUP_DIR}" ]]; then
     echo "Pre-update backup did not produce a snapshot." >&2

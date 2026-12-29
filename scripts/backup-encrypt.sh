@@ -320,6 +320,22 @@ export_snapshot_encrypted() {
   echo "Reminder: keep the age private key / passphrase separate from this file."
 }
 
+harden_extracted_perms() {
+  # GNU tar reapplies archived member modes during extraction, undoing the
+  # pre-extraction chmod 700 (the "." entry comes back 755, and .env /
+  # app.sqlite keep 644). Re-assert private permissions AFTER extraction so
+  # plaintext secrets in a restore temp dir are never world-readable.
+  local out="$1"
+  chmod 700 "$out" 2>/dev/null || true
+  find "$out" -type f \( \
+      -name '.env' -o -name '.env.*' \
+      -o -name '*.sqlite' -o -name '*.sqlite3' \
+      -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' \
+      -o -name '*.db' \
+      -o -name '*.key' -o -name '*.agekey' -o -name '*.pem' \
+    \) -exec chmod 600 {} + 2>/dev/null || true
+}
+
 decrypt_age_export_to_dir() {
   local archive="$1" out="$2"
   need_age
@@ -329,6 +345,7 @@ decrypt_age_export_to_dir() {
   echo "==> Decrypting age export: $archive" >&2
   umask 077
   _age_decrypt_stream <"$archive" | tar -C "$out" -xf -
+  harden_extracted_perms "$out"
   [[ -f "${out}/META.txt" ]] || {
     echo "Decrypted archive missing META.txt" >&2
     return 1
@@ -374,6 +391,7 @@ extract_archive_to_dir() {
       return 1
       ;;
   esac
+  harden_extracted_perms "$out"
   [[ -f "${out}/META.txt" ]] || {
     echo "Archive missing META.txt - not a johnycsf snapshot export?" >&2
     return 1
@@ -401,21 +419,31 @@ maybe_export_after_seal() {
   fi
 }
 
+# prepare_restore_from_arg PATH
+# Sets RESTORE_SRC to the path the restore should read from. For archive
+# inputs it also sets RESTORE_TMP_DIR to a private temp extraction dir.
+# MUST be called directly in the parent shell, never via $(...) command
+# substitution: a subshell would swallow RESTORE_TMP_DIR, the EXIT trap
+# below would never fire, and the extracted plaintext (APP_KEY, SQLite DB)
+# would leak in /tmp. The trap is registered BEFORE extraction so the temp
+# dir is removed on success and on failure.
 prepare_restore_from_arg() {
   local path="$1"
   RESTORE_TMP_DIR=""
+  RESTORE_SRC="$path"
   if [[ -f "$path" ]]; then
     case "$path" in
       *.tar.gz|*.tgz|*.tar.xz|*.txz|*.zip|*.tar.age|*.age|*.tar.gz.age|*.tar.xz.age|*.tgz.age|*.txz.age)
+        trap cleanup_restore_tmp EXIT
+        umask 077
         RESTORE_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/johnycsf-restore.XXXXXX")"
         chmod 700 "$RESTORE_TMP_DIR"
         extract_archive_to_dir "$path" "$RESTORE_TMP_DIR" >/dev/null
-        printf '%s\n' "$RESTORE_TMP_DIR"
+        RESTORE_SRC="$RESTORE_TMP_DIR"
         return 0
         ;;
     esac
   fi
-  printf '%s\n' "$path"
 }
 
 cleanup_restore_tmp() {

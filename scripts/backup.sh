@@ -37,6 +37,14 @@ Disaster-recovery backups (also used by ./manage.sh update for pre-update snapsh
   --keep N      After backup, keep only the newest N snapshots (default: no prune).
   --restore     Restore into this deployment from --from.
   --from PATH   Backup root (uses latest/) or a specific snapshots/TIMESTAMP dir.
+  --force-unverified-restore
+                Restore even if SHA256 integrity verification fails or the
+                snapshot has no manifest (also: BACKUP_FORCE_UNVERIFIED_RESTORE=1).
+                NOT recommended - the snapshot may be corrupt or tampered with.
+                Note: SHA256SUMS is unsigned, so verification detects
+                corruption/tampering of payload files but cannot prove
+                authenticity; externally signed manifests (age/minisign)
+                are a planned follow-up.
 
   --archive FMT      After snapshot, also write a compressed export (tar.gz|tar.xz|zip).
                      Local hardlink snapshots stay uncompressed for --link-dest.
@@ -78,6 +86,7 @@ ARCHIVE_FORMAT="${BACKUP_ARCHIVE:-}"
 ARCHIVE_PASSWORD="${BACKUP_ARCHIVE_PASSWORD:-0}"
 AGE_RECIPIENTS=()
 AGE_IDENTITY="${BACKUP_AGE_IDENTITY:-}"
+FORCE_UNVERIFIED_RESTORE="${BACKUP_FORCE_UNVERIFIED_RESTORE:-0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,6 +98,8 @@ while [[ $# -gt 0 ]]; do
       FROM="$2"; shift 2 ;;
     --restore)
       MODE="restore"; shift ;;
+    --force-unverified-restore)
+      FORCE_UNVERIFIED_RESTORE=1; shift ;;
     --archive)
       [[ $# -ge 2 ]] || { echo "--archive needs tar.gz|tar.xz|zip" >&2; exit 1; }
       ARCHIVE_FORMAT="$2"; shift 2 ;;
@@ -215,7 +226,12 @@ rsync_incremental() {
 
 # --- Snapshot integrity (SHA256) ---
 # Payload files are listed in SHA256SUMS. META.txt holds snapshot_sha256 (hash of SHA256SUMS).
-# Restore verifies and WARNS on mismatch but does not abort.
+# Restore ABORTS on a missing manifest, a failed per-file check, or a hash
+# mismatch, unless --force-unverified-restore / BACKUP_FORCE_UNVERIFIED_RESTORE=1
+# is given. NOTE: the checksums are unsigned and live inside the snapshot, so
+# this detects corruption and file tampering but cannot prove authenticity -
+# an attacker who can rewrite the whole snapshot can recompute the hashes.
+# Externally signed manifests (age/minisign) are a planned follow-up.
 sha256_file() {
   local f="$1"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -266,46 +282,48 @@ seal_snapshot() {
 }
 
 verify_snapshot_integrity() {
+  # Fail closed: returns non-zero on a missing SHA256SUMS manifest, a failed
+  # per-file check, a missing snapshot_sha256 key, or a hash mismatch.
+  # Callers may override only via --force-unverified-restore.
   local snap="$1"
-  local warn=0
   echo "==> Checking snapshot integrity (SHA256)..."
   if [[ ! -f "${snap}/SHA256SUMS" ]]; then
-    echo "WARNING: No SHA256SUMS manifest - cannot verify integrity (legacy or incomplete backup)." >&2
-    echo "         Restore will continue, but corruption cannot be ruled out." >&2
-    return 0
+    echo "ERROR: No SHA256SUMS manifest - integrity cannot be verified (legacy or incomplete backup)." >&2
+    return 1
   fi
-  if ! command -v sha256sum >/dev/null 2>&1; then
-    echo "WARNING: sha256sum not found - skipping per-file check." >&2
-    warn=1
+  local -a check_cmd=()
+  if command -v sha256sum >/dev/null 2>&1; then
+    check_cmd=(sha256sum -c SHA256SUMS)
+  elif command -v shasum >/dev/null 2>&1; then
+    check_cmd=(shasum -a 256 -c SHA256SUMS)
   else
-    local out
-    set +e
-    out="$(cd "$snap" && sha256sum -c SHA256SUMS 2>&1)"
-    local rc=$?
-    set -e
-    if [[ "$rc" -ne 0 ]]; then
-      echo "WARNING: SHA256 file verification FAILED - integrity is lost; restore may cause issues." >&2
-      printf '%s\n' "$out" | grep -v ': OK$' | head -n 40 >&2 || true
-      warn=1
-    fi
+    echo "ERROR: neither sha256sum nor shasum found - cannot verify snapshot integrity." >&2
+    return 1
+  fi
+  local out rc
+  set +e
+  out="$(cd "$snap" && "${check_cmd[@]}" 2>&1)"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    echo "ERROR: SHA256 file verification FAILED - snapshot is corrupt or has been tampered with." >&2
+    printf '%s\n' "$out" | grep -v ': OK$' | head -n 40 >&2 || true
+    return 1
   fi
   local expected actual
   expected="$(grep -E '^snapshot_sha256=' "${snap}/META.txt" 2>/dev/null | cut -d= -f2- || true)"
   actual="$(sha256_file "${snap}/SHA256SUMS")"
   if [[ -z "$expected" || "$expected" == "unavailable" ]]; then
-    echo "WARNING: META.txt has no snapshot_sha256 key." >&2
-    warn=1
-  elif [[ "$actual" != "$expected" ]]; then
-    echo "WARNING: SHA256SUMS does not match META snapshot_sha256 - integrity is lost; restore may cause issues." >&2
-    echo "         expected=${expected}" >&2
-    echo "         actual=${actual}" >&2
-    warn=1
+    echo "ERROR: META.txt has no snapshot_sha256 key - integrity cannot be verified." >&2
+    return 1
   fi
-  if [[ "$warn" -eq 0 ]]; then
-    echo "    Integrity OK (snapshot_sha256=${actual})."
-  else
-    echo "    Continuing restore despite integrity warnings (not aborting)." >&2
+  if [[ "$actual" != "$expected" ]]; then
+    echo "ERROR: SHA256SUMS does not match META snapshot_sha256 - snapshot is corrupt or has been tampered with." >&2
+    echo "       expected=${expected}" >&2
+    echo "       actual=${actual}" >&2
+    return 1
   fi
+  echo "    Integrity OK (snapshot_sha256=${actual})."
   return 0
 }
 
@@ -464,11 +482,23 @@ do_restore() {
   [[ -n "$FROM" ]] || { echo "Provide --from /path" >&2; exit 1; }
   FROM="$(resolve_stack_backup_from "${STACK_ID}" "${FROM}")"
   local snap src
-  src="$(prepare_restore_from_arg "$FROM")"
-  trap cleanup_restore_tmp EXIT
+  # Direct call in this shell (no command substitution) so RESTORE_TMP_DIR
+  # and its pre-extraction EXIT trap survive; see prepare_restore_from_arg.
+  prepare_restore_from_arg "$FROM"
+  src="${RESTORE_SRC}"
   snap="$(resolve_snapshot_dir "$src")"
   echo "Restoring from: $snap"
-  verify_snapshot_integrity "$snap"
+  if ! verify_snapshot_integrity "$snap"; then
+    if [[ "${FORCE_UNVERIFIED_RESTORE}" == "1" ]]; then
+      echo "WARNING: *** Restoring WITHOUT verified integrity (--force-unverified-restore) ***" >&2
+      echo "         This snapshot may be corrupt or tampered with. Proceed only if you trust its source." >&2
+    else
+      echo "Restore aborted: snapshot failed integrity verification." >&2
+      echo "To restore anyway (NOT recommended), re-run with --force-unverified-restore" >&2
+      echo "or set BACKUP_FORCE_UNVERIFIED_RESTORE=1." >&2
+      exit 1
+    fi
+  fi
   [[ -d "${snap}/files" ]] || { echo "Missing files/" >&2; exit 1; }
   echo
   echo "Recommended: ./manage.sh on the new cluster first, then restore."
