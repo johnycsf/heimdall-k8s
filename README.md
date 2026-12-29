@@ -33,7 +33,7 @@ Docker Compose version (no Kubernetes needed): [heimdall-docker](https://github.
 - Choose **StorageClass** and **replica count** (re-run anytime to change)
 - Safe **`./manage.sh update`** with automatic pre-update backup
 - Incremental hardlink **`./manage.sh backup`** + restore
-- **Official upstream images only**
+- **LinuxServer image only** — `lscr.io/linuxserver/heimdall`, pulled, not built locally
 
 ## What you need
 

@@ -5,7 +5,7 @@ This repository packages and automates deployment. Credit for the applications b
 ## Heimdall
 
 - **Heimdall Application Dashboard** — [linuxserver/Heimdall](https://github.com/linuxserver/Heimdall) and the Heimdall project ([heimdall.site](https://heimdall.site/))
-- Built here on the official **PHP** Apache image ([Docker Official Images](https://hub.docker.com/_/php))
+- Runs the **LinuxServer** Heimdall image ([linuxserver/heimdall](https://hub.docker.com/r/linuxserver/heimdall)) — pulled, not built locally
 - **Kubernetes** — [kubernetes/kubernetes](https://github.com/kubernetes/kubernetes)
 
 ## Shared johnycsf tooling
