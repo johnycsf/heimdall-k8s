@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Issues](https://img.shields.io/badge/issues-welcome-lightgrey.svg)](../../issues/new/choose)
 
-Heimdall on Kubernetes for homelab beginners — official PHP image, backup-before-update.
+Heimdall on Kubernetes for homelab beginners — LinuxServer image, backup-before-update.
 
 ![`./manage.sh` control center](docs/manage-demo.gif)
 
@@ -19,11 +19,11 @@ chmod +x manage.sh
 
 `./manage.sh` opens a **↑/↓ menu** with a `>` cursor (j/k and Enter also work). It asks for **StorageClass** and **replica count** (with a safe per-app suggestion). Re-run later to change those choices. Non-interactive: `STORAGE_CLASS=longhorn REPLICAS=1 ./manage.sh`.
 
-Uses the **official** [`php:8.4-apache`](https://hub.docker.com/_/php) image and builds Heimdall from the [upstream release](https://github.com/linuxserver/Heimdall/releases) via the `Dockerfile` in this repo (no LinuxServer container runtime). `install.sh` builds `heimdall:local` and loads it into k3s/kind when those tools are present.
+Uses the [**LinuxServer Heimdall image**](https://hub.docker.com/r/linuxserver/heimdall) (`lscr.io/linuxserver/heimdall:latest`), pulled from the registry by each node — no local build, nothing to load into k3s/kind.
 
 Docker Compose version (no Kubernetes needed): [heimdall-docker](https://github.com/johnycsf/heimdall-docker)
 
-> **Updating an older clone?** Pulling git is safe. Re-running `./manage.sh` against a LinuxServer Deployment is not. Read [BREAKING-CHANGES.md](BREAKING-CHANGES.md).
+> **Updating an older clone?** Pulling git is safe. Re-running `./manage.sh` against a Deployment still using the old locally-built `heimdall:local` image is not. Read [BREAKING-CHANGES.md](BREAKING-CHANGES.md).
 
 ## Why this repo (not just another manifest dump)
 
@@ -90,7 +90,7 @@ Before changing anything, the script runs `./manage.sh backup` into `./backups` 
 
 This re-applies manifests, rolls Deployments so `:latest` images refresh, and prunes **unused** images on this machine when possible (k3s `crictl rmi --prune` or Docker dangling prune). PVCs and Secrets are left untouched.
 
-Only for clusters already on `heimdall:local` — see [BREAKING-CHANGES.md](BREAKING-CHANGES.md).
+Only for clusters already on the LinuxServer image — see [BREAKING-CHANGES.md](BREAKING-CHANGES.md).
 
 ## Backup and restore
 
@@ -127,8 +127,8 @@ This also deletes the PVC and the Longhorn volume data. Or use **Uninstall** in 
 ## Notes for beginners
 
 - One replica only — Heimdall config is not meant to be shared across many pods.
-- Fresh install only — do not reuse a LinuxServer `/config` volume with this image.
-- Multi-node clusters: push `heimdall:local` to a registry you control and update `image` / `imagePullPolicy` in `deploy.yaml`.
+- Fresh install only — do not reuse a `/config` volume created by the old locally-built image with this image.
+- Multi-node clusters: every node pulls the image from lscr.io — no private registry needed. Pin a version tag in `deploy.yaml` if you don't want `:latest`.
 - Put Heimdall behind a reverse proxy (Traefik, nginx, Caddy) if you expose it outside your LAN.
 
 ## Backup exports

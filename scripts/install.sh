@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install / reconfigure Heimdall on Kubernetes (interactive).
-# Builds from Dockerfile (official php:apache + upstream Heimdall) - no LinuxServer image.
+# Uses the LinuxServer Heimdall image (lscr.io/linuxserver/heimdall:latest) - no local build.
 # Re-run anytime to change StorageClass preference or replica count.
 set -euo pipefail
 
@@ -9,10 +9,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${ROOT}/scripts/deps.sh"
 
 ui_banner "Heimdall" "Kubernetes - storage + replicas chosen interactively"
-ui_steps_init 6
+ui_steps_init 4
 
 ui_step "Checking host dependencies"
-ensure_host_deps heimdall-k8s sqlite3
+ensure_host_deps k8s sqlite3
 
 ui_step "StorageClass"
 configure_k8s_storage
@@ -29,8 +29,8 @@ fi
 if [[ "${I_UNDERSTAND_THIS_IS_A_FRESH_INSTALL:-}" != "yes" ]]; then
   if [[ "${ALREADY}" == true ]]; then
     img="$(kubectl -n heimdall get deploy heimdall -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-    if [[ "${img}" == *linuxserver* ]] || [[ "${img}" == *lscr.io* ]]; then
-      ui_err "Heimdall is still deployed with a LinuxServer image."
+    if [[ "${img}" == "heimdall:local" ]]; then
+      ui_err "Heimdall is still deployed with the old locally-built heimdall:local image."
       cat <<'EOF' >&2
 
 git pull alone is safe. Re-running install.sh is NOT an in-place upgrade.
@@ -47,42 +47,6 @@ EOF
   fi
 else
   ui_warn "Override set: I_UNDERSTAND_THIS_IS_A_FRESH_INSTALL=yes - continuing."
-fi
-
-if command -v docker >/dev/null 2>&1; then
-  BUILDER=(docker)
-elif command -v podman >/dev/null 2>&1; then
-  BUILDER=(podman)
-else
-  ui_err "Need docker or podman to build the Heimdall image from Dockerfile."
-  exit 1
-fi
-
-ui_step "Building heimdall:local"
-ui_run --stream "Build image" "${BUILDER[@]}" build -t heimdall:local "${ROOT}"
-
-ui_step "Loading image into the cluster (when possible)"
-loaded=false
-if command -v k3s >/dev/null 2>&1; then
-  echo -n "${UI_DIM}...${UI_RESET} Importing image into k3s "
-  if "${BUILDER[@]}" save heimdall:local | sudo k3s ctr images import - >/dev/null 2>&1; then
-    echo "${UI_GREEN}done${UI_RESET}"
-    loaded=true
-  else
-    echo "${UI_YELLOW}skipped${UI_RESET}"
-  fi
-elif command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -q .; then
-  if [[ "${BUILDER[0]}" == docker ]]; then
-    ui_run "kind load docker-image" kind load docker-image heimdall:local
-  else
-    "${BUILDER[@]}" save heimdall:local | kind load image-archive /dev/stdin
-  fi
-  loaded=true
-fi
-
-if [[ "$loaded" != true ]]; then
-  ui_warn "Could not auto-load heimdall:local into the cluster"
-  ui_info "On single-node clusters, imagePullPolicy: Never may still work after a local build"
 fi
 
 ui_step "Applying manifests and scaling"

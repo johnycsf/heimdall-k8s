@@ -9,8 +9,8 @@ If you installed from an **older revision**, re-applying current manifests is **
 
 | Older clone | Current repo | Safe path |
 |-------------|--------------|-----------|
-| `lscr.io/linuxserver/heimdall` | `heimdall:local` (official `php:apache` build) | Keep the old Deployment **or** backup, delete PVC/namespace, reinstall |
-| LinuxServer `/config` volume layout | New entrypoint `/config` layout | Do **not** reuse the old PVC with the new image |
+| `heimdall:local` (official `php:apache` local build) | `lscr.io/linuxserver/heimdall:latest` | Keep the old Deployment **or** backup, delete PVC/namespace, reinstall |
+| Custom entrypoint `/config` volume layout | LinuxServer `/config` volume layout (`www/`, `keys/`, …) | Do **not** reuse the old PVC with the new image |
 
 ## If you already have a working Heimdall
 
@@ -18,7 +18,7 @@ If you installed from an **older revision**, re-applying current manifests is **
 2. Or pin the last working commit.
 3. Or migrate deliberately with a new PVC after backup.
 
-`install.sh` refuses when it detects a LinuxServer Heimdall image still deployed, unless:
+`install.sh` refuses when it detects a Deployment still using the old locally-built `heimdall:local` image, unless:
 
 ```bash
 I_UNDERSTAND_THIS_IS_A_FRESH_INSTALL=yes ./manage.sh install

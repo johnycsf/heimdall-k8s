@@ -1,5 +1,5 @@
-# Heimdall on Kubernetes — official php:apache image + upstream Heimdall source
-# Built locally by install.sh as heimdall:local (see Dockerfile)
+# Heimdall on Kubernetes — LinuxServer Heimdall image
+# Uses lscr.io/linuxserver/heimdall:latest (pulled from the registry, no local build)
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -39,9 +39,13 @@ spec:
     spec:
       containers:
         - name: heimdall
-          image: heimdall:local
-          imagePullPolicy: Never
+          image: lscr.io/linuxserver/heimdall:latest
+          imagePullPolicy: Always
           env:
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
             - name: TZ
               value: "America/New_York"
             - name: ALLOW_INTERNAL_REQUESTS

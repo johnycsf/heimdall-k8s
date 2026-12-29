@@ -145,8 +145,8 @@ require_storage_class
 if [[ "${I_UNDERSTAND_THIS_IS_A_FRESH_INSTALL:-}" != "yes" ]]; then
   if kubectl -n heimdall get deploy heimdall >/dev/null 2>&1; then
     img="$(kubectl -n heimdall get deploy heimdall -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-    if [[ "${img}" == *linuxserver* ]] || [[ "${img}" == *lscr.io* ]]; then
-      echo "Refusing to update a LinuxServer Heimdall Deployment. See BREAKING-CHANGES.md" >&2
+    if [[ "${img}" == "heimdall:local" ]]; then
+      echo "Refusing to update a Deployment still using the old locally-built heimdall:local image. See BREAKING-CHANGES.md" >&2
       exit 1
     fi
   else
@@ -155,33 +155,9 @@ if [[ "${I_UNDERSTAND_THIS_IS_A_FRESH_INSTALL:-}" != "yes" ]]; then
   fi
 fi
 
-if command -v docker >/dev/null 2>&1; then
-  BUILDER=(docker)
-elif command -v podman >/dev/null 2>&1; then
-  BUILDER=(podman)
-else
-  echo "Need docker or podman to rebuild heimdall:local." >&2
-  exit 1
-fi
-
 create_backup
 
-echo "==> Rebuilding heimdall:local..."
-"${BUILDER[@]}" build -t heimdall:local "${ROOT}"
-
-if command -v k3s >/dev/null 2>&1; then
-  echo "==> Importing image into k3s..."
-  "${BUILDER[@]}" save heimdall:local | sudo k3s ctr images import -
-elif command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -q .; then
-  echo "==> Loading image into kind..."
-  if [[ "${BUILDER[0]}" == docker ]]; then
-    kind load docker-image heimdall:local
-  else
-    "${BUILDER[@]}" save heimdall:local | kind load image-archive /dev/stdin
-  fi
-fi
-
-echo "==> Applying manifests..."
+echo "==> Applying manifests (pods pull the latest LinuxServer image on rollout)..."
 apply_manifest "${ROOT}/deploy.yaml"
 apply_saved_replicas heimdall
 echo "==> Rolling out new pods..."
